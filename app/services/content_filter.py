@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -105,13 +106,24 @@ DEFAULT_TERMS: Dict[str, List[str]] = {
         # MiyaGi (Азамат Кудзаев) and his duet alias Эндшпиль / Andy Panda — none of their songs is served
         "miyagi*", "miyagui", "мияги*", "мияґи", "miyagi & andy panda", "andy panda", "энди панда",
         "эндшпиль", "endshpil*", "endspiel", "hajime records", "хаджиме",
+        # his best-known song titles that have no other meaning (remixes/edits often drop the name)
+        "kosandra", "косандра", "yamakasi", "ямакаси", "rapapam", "рапапам", "sanavabich", "санавабич",
+        "i got love", "бада бум", "badabum",
     ],
 }
 
 
+# Decorative "small capital" letters used to dodge filters (ᴍɪʏᴀɢɪ -> miyagi); NFKC does not map them.
+_SMALL_CAPS = str.maketrans({
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j",
+    "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ǫ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t",
+    "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z",
+})
+
+
 def normalize(text: str) -> str:
-    """Casefold and unify look-alike apostrophes (o' / o‘ / oʻ) and ё."""
-    t = (text or "").casefold()
+    """Casefold, fold decorative letters (𝐌𝐢𝐲𝐚𝐆𝐢, ｍｉｙａｇｉ, ᴍɪʏᴀɢɪ) and unify apostrophes (o' / o‘ / oʻ) and ё."""
+    t = unicodedata.normalize("NFKC", text or "").translate(_SMALL_CAPS).casefold()
     for ch in "ʻʼ’‘`´":
         t = t.replace(ch, "'")
     t = t.replace("ё", "е").replace("​", "").replace("­", "")

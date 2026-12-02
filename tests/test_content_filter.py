@@ -179,3 +179,12 @@ def test_music_fields_still_allow_normal_songs():
     f = _CF()
     assert not f.check_info({"title": "Shahzoda - Hayot", "artist": "Shahzoda", "track": "Hayot", "album": "Best"}).blocked
     assert not f.check_info({"title": "O'zbekiston Respublikasi Davlat madhiyasi"}).blocked
+
+
+def test_decorative_letters_and_song_titles_do_not_slip_through():
+    f = _CF()
+    for title in ("ᴍɪʏᴀɢɪ & ᴀɴᴅʏ ᴘᴀɴᴅᴀ - ᴋᴏꜱᴀɴᴅʀᴀ [slowed]", "𝐌𝐢𝐲𝐚𝐆𝐢 - Captain", "ｍｉｙａｇｉ", 
+                  "KOSANDRA LoFi SONG | SLOWED AND REMIX", "Yamakasi (speed up)"):
+        assert f.check_info({"title": title}).category == BLOCKED_ARTIST, title
+    assert f.check_text("kosandra").blocked
+    assert not f.check_info({"title": "Captain Marvel trailer"}).blocked
