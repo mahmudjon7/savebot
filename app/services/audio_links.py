@@ -1,4 +1,4 @@
-"""Short tokens for the "🎵 MP3" button: Telegram callback data is limited to 64 bytes, so the
+"""Short tokens for the "Audioni yuklab olish" / search result buttons: Telegram callback data is limited to 64 bytes, so the
 link itself is kept here in memory (never in the DB). Old tokens fall out after TTL / when full."""
 
 import secrets

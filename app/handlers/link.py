@@ -1,6 +1,7 @@
 """Link handler for URL messages, processing video downloads and caching."""
 
 import asyncio
+import html
 import logging
 import tempfile
 from typing import Any, Optional
@@ -23,6 +24,7 @@ from app.services.downloader import (
     VideoTooLongError,
     download_audio,
     download_video,
+    search_audio,
 )
 from app.services.limiter import UserBusyError, limiter
 from app.services.referral import confirm_and_notify, video_branding
@@ -55,7 +57,7 @@ async def _send_video_with_retry(message: Message, **kwargs: Any) -> Message:
 
 
 def _with_audio_button(markup: Optional[InlineKeyboardMarkup], url_key: str) -> Optional[InlineKeyboardMarkup]:
-    """Add the "🎵 MP3" button under the video (when audio downloads are enabled)."""
+    """Add the "Audioni yuklab olish" button under the video (when audio downloads are enabled)."""
     if not settings.audio_enabled:
         return markup
     rows = list(markup.inline_keyboard) if markup else []
@@ -72,6 +74,9 @@ async def handle_link_message(message: Message) -> None:
     # Extract first URL
     raw_url = extract_first_url(message.text)
     if not raw_url:
+        # No link: in a private chat the text is an audio name to search for (groups: stay silent)
+        if message.chat.type == "private" and settings.audio_enabled and not message.text.startswith("/"):
+            await _search_by_name(message)
         return
 
     user_id = message.from_user.id
@@ -227,9 +232,69 @@ async def handle_link_message(message: Message) -> None:
         await message.reply(texts.ERR_ALREADY_DOWNLOADING)
 
 
+def _fmt_duration(sec: Optional[int]) -> str:
+    if not sec:
+        return ""
+    h, rest = divmod(int(sec), 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+async def _search_by_name(message: Message) -> None:
+    """Audio name typed in a private chat: show up to 5 YouTube results as buttons.
+
+    The same content policy as for downloads: a blocked query is refused without searching,
+    blocked results (hymns, MiyaGi, 18+...) are hidden, and the chosen one is checked again
+    with full metadata before its audio is downloaded."""
+    query = " ".join((message.text or "").split())[:100]
+    if len(query) < 2 or not message.from_user:
+        return
+    user_id = message.from_user.id
+    await upsert_user(settings.db_path, user_id=user_id, username=message.from_user.username)
+
+    is_sub, unsub = await check_user_subscriptions(bot=message.bot, user_id=user_id, db_path=settings.db_path)
+    if not is_sub:
+        await message.reply(texts.SUB_REQUIRED, reply_markup=get_subscription_keyboard(unsub), parse_mode="HTML")
+        return
+    await confirm_and_notify(message.bot, settings.db_path, user_id)
+
+    content_filter = get_filter()
+    if content_filter and content_filter.check_text(query).blocked:
+        logger.warning("Search blocked for user %s: %r", user_id, query)
+        await message.reply(texts.SEARCH_BLOCKED)
+        return
+
+    status_msg = await message.reply(texts.SEARCH_STATUS)
+    try:
+        hits = await search_audio(
+            query,
+            limit=5,
+            max_duration_sec=settings.max_audio_duration_sec,
+            content_check=content_filter.check_info if content_filter else None,
+        )
+    except Exception as e:
+        logger.warning("Search failed for user %s (%r): %s", user_id, query, e)
+        await status_msg.edit_text(texts.SEARCH_FAILED)
+        return
+    if not hits:
+        await status_msg.edit_text(texts.SEARCH_NONE)
+        return
+    rows = []
+    for i, h in enumerate(hits, 1):
+        dur = _fmt_duration(h.duration)
+        label = f"{i}. {h.title}"
+        label = (label[:55] + "…" if len(label) > 56 else label) + (f" ({dur})" if dur else "")
+        rows.append([InlineKeyboardButton(text=label, callback_data=f"aud:{remember(h.url)}")])
+    await status_msg.edit_text(
+        texts.SEARCH_RESULTS.format(query=html.escape(query)),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="HTML",
+    )
+
+
 @router.callback_query(F.data.startswith("aud:"))
 async def handle_audio_button(call: CallbackQuery) -> None:
-    """"🎵 MP3" under a video: download only the sound, with the SAME content policy as videos
+    """"Audioni yuklab olish" (under a video or a search result): download only the sound, with the SAME content policy as videos
     (18+, other religions' hymns, blocked artists such as MiyaGi...) checked before downloading."""
     if not settings.audio_enabled or not call.from_user or not call.message:
         await call.answer()

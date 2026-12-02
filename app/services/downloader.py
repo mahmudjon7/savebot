@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 import yt_dlp
 
 logger = logging.getLogger(__name__)
@@ -493,3 +493,68 @@ async def download_video(
         )
     except asyncio.TimeoutError:
         raise DownloadTimeoutError("Download timed out")
+
+
+@dataclass
+class SearchHit:
+    """One audio search result (YouTube)."""
+
+    url: str
+    title: str
+    duration: Optional[int]
+
+
+def _sync_search_audio(
+    query: str,
+    limit: int,
+    max_duration_sec: int,
+    content_check: Optional[Callable[[Dict[str, Any]], Any]] = None,
+) -> List[SearchHit]:
+    """Find audio by name on YouTube. Nothing is downloaded: only the result list (title, channel,
+    duration) is read. Results the content policy rejects, or longer than max_duration_sec, are
+    hidden; the chosen one is checked again with full metadata before its audio is downloaded."""
+    opts: Dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "socket_timeout": 15,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"ytsearch{limit * 3}:{query}", download=False) or {}
+    hits: List[SearchHit] = []
+    for e in info.get("entries") or []:
+        if not e or not e.get("id") or not e.get("title"):
+            continue
+        if e.get("live_status") in ("is_live", "is_upcoming"):
+            continue
+        dur = e.get("duration")
+        if isinstance(dur, (int, float)) and dur > max_duration_sec:
+            continue
+        if content_check is not None and content_check(e).blocked:
+            continue
+        hits.append(SearchHit(
+            url=f"https://www.youtube.com/watch?v={e['id']}",
+            title=str(e["title"]),
+            duration=int(dur) if isinstance(dur, (int, float)) else None,
+        ))
+        if len(hits) >= limit:
+            break
+    return hits
+
+
+async def search_audio(
+    query: str,
+    limit: int = 5,
+    max_duration_sec: int = 1200,
+    content_check: Optional[Callable[[Dict[str, Any]], Any]] = None,
+    timeout_sec: int = 25,
+) -> List[SearchHit]:
+    """Asynchronously search audio by name with a timeout."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_sync_search_audio, query, limit, max_duration_sec, content_check),
+            timeout=float(timeout_sec),
+        )
+    except asyncio.TimeoutError:
+        raise DownloadTimeoutError("Search timed out")

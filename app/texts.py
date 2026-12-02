@@ -2,7 +2,7 @@
 
 START_WELCOME = (
     "👋 <b>Salom! Men ClipGrab botiman.</b>\n\n"
-    "📥 <b>Video linkini yuboring:</b>"
+    "📥 <b>Video linkini yuboring</b> yoki audio nomini yozing — topib beraman."
 )
 
 HELP_MESSAGE = (
@@ -17,7 +17,9 @@ HELP_MESSAGE = (
     "<b>Cheklovlar:</b>\n"
     "• Maksimal hajm: 50 MB\n"
     "• Maksimal davomiylik: 10 daqiqa\n"
-    "• 18+ va nomaqbul mazmundagi videolar yuklanmaydi\n\n"
+    "• 18+ va nomaqbul mazmundagi videolar va audiolar yuklanmaydi\n\n"
+    "<b>Audio:</b> video ostidagi «Audioni yuklab olish» tugmasini bosing yoki audio nomini yozing "
+    "(masalan: <i>Shahzoda Hayot</i>), keyin topilganlardan birini tanlang.\n\n"
     "<i>Video linkini yuboring, qolganini o'zim bajaramiz!</i>"
 )
 
@@ -31,8 +33,13 @@ ERR_NOT_ALLOWED = (
 )
 ERR_PRIVATE_OR_LOGIN = "Bu video yopiq yoki login talab qiladi."
 ERR_CONTENT_BLOCKED = "🚫 Bu videoni yuklay olmayman. U bot qoidalariga zid."
-AUDIO_BTN = "🎵 Musiqasini yuklash (MP3)"
-STATUS_AUDIO = "🎵 Audio tayyorlanmoqda..."
+AUDIO_BTN = "Audioni yuklab olish"
+STATUS_AUDIO = "⏳ Audio tayyorlanmoqda..."
+SEARCH_STATUS = "🔎 Qidirilmoqda..."
+SEARCH_RESULTS = "🔎 <b>{query}</b> bo'yicha topilganlar. Yuklab olish uchun tanlang:"
+SEARCH_NONE = "Hech narsa topilmadi. Boshqacha yozib ko'ring."
+SEARCH_BLOCKED = "🚫 Buni qidira olmayman. U bot qoidalariga zid."
+SEARCH_FAILED = "Qidirib bo'lmadi, birozdan keyin urinib ko'ring."
 ERR_AUDIO_BLOCKED = "🚫 Bu audioni yuklay olmayman. U bot qoidalariga zid."
 ERR_AUDIO_TOO_LONG = "Audio juda uzun, yubora olmayman."
 ERR_AUDIO_TOO_LARGE = "Audio 50 MB dan katta, yubora olmayman."
