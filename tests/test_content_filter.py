@@ -150,3 +150,32 @@ def test_ytdlp_allows_clean_video(media_server, tmp_path) -> None:
     out.mkdir()
     res = _sync_download_video(f"{media_server}/cooking-pasta.mp4", str(out), 50, 600, 30, content_check=F.check_info)
     assert res.file_path.endswith(".mp4")
+
+
+# ---- Audio uchun ham: madhiyalar, yahudiy qo'shiqlari, MiyaGi ----
+from app.services.content_filter import BLOCKED_ARTIST, ContentFilter as _CF, OTHER_RELIGION as _OR
+
+
+def test_blocks_christian_and_jewish_hymns():
+    f = _CF()
+    for title in ("Amazing Grace - hymn with lyrics", "Best Christian Worship Songs 2024", "Hava Nagila (Jewish song)",
+                  "Псалом 23", "Еврейская песня", "Yahudiylar qo'shig'i", "Shabbat Shalom prayer"):
+        v = f.check_info({"title": title})
+        assert v.blocked and v.category == _OR, title
+
+
+def test_blocks_miyagi_in_title_and_music_fields():
+    f = _CF()
+    assert f.check_info({"title": "MiyaGi & Andy Panda - Kosandra"}).category == BLOCKED_ARTIST
+    assert f.check_info({"title": "Мияги - Captain"}).category == BLOCKED_ARTIST
+    assert f.check_info({"title": "Эндшпиль - Ночь"}).category == BLOCKED_ARTIST
+    # TikTok/YouTube Music: innocent title, but the track/artist metadata names him
+    assert f.check_info({"title": "my edit", "artist": "MiyaGi"}).category == BLOCKED_ARTIST
+    assert f.check_info({"title": "car vibes", "track": "I Got Love", "artists": ["MiyaGi", "Рем Дигга"]}).blocked
+    assert f.check_text("miyagi kosandra mp3 yukla").blocked
+
+
+def test_music_fields_still_allow_normal_songs():
+    f = _CF()
+    assert not f.check_info({"title": "Shahzoda - Hayot", "artist": "Shahzoda", "track": "Hayot", "album": "Best"}).blocked
+    assert not f.check_info({"title": "O'zbekiston Respublikasi Davlat madhiyasi"}).blocked

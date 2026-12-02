@@ -323,6 +323,150 @@ def _sync_download_video(
         raise DownloadFailedError(str(e)) from e
 
 
+@dataclass
+class AudioResult:
+    """Result of an audio (MP3) download."""
+
+    file_path: str
+    duration: Optional[int]
+    title: Optional[str]
+    performer: Optional[str]
+    platform: Optional[str]
+
+
+def _sync_download_audio(
+    url: str,
+    output_dir: str,
+    max_file_mb: int,
+    max_duration_sec: int,
+    timeout_sec: int,
+    cookies_file: Optional[str] = None,
+    content_check: Optional[Callable[[Dict[str, Any]], Any]] = None,
+) -> AudioResult:
+    """Download only the sound track and convert it to MP3.
+
+    The same content policy as for videos runs on yt-dlp's metadata (title, tags, channel and the
+    music fields artist/track/album) BEFORE any bytes are downloaded; too long tracks are refused
+    before download as well. Files live only in output_dir (a temp dir the caller deletes)."""
+    max_file_bytes = max_file_mb * 1024 * 1024
+    ydl_opts: Dict[str, Any] = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "outtmpl": os.path.join(output_dir, "%(id)s.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "socket_timeout": min(timeout_sec, 20),
+        "retries": 3,
+        "fragment_retries": 3,
+        "max_filesize": max_file_bytes,
+        "js_runtimes": {"node": {}, "deno": {}},
+        "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
+        "http_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    }
+
+    blocked_box: list = []
+    too_long: list = []
+
+    def _match_filter(info_dict: Dict[str, Any], *, incomplete: bool = False) -> Optional[str]:
+        if content_check is not None:
+            verdict = content_check(info_dict)
+            if verdict.blocked:
+                blocked_box.append(verdict)
+                return "Blocked by content policy"
+        dur = info_dict.get("duration")
+        if isinstance(dur, (int, float)) and dur > max_duration_sec:
+            too_long.append(dur)
+            return "Too long"
+        return None
+
+    ydl_opts["match_filter"] = _match_filter
+
+    ffmpeg_bin = _find_binary("ffmpeg")
+    if os.path.dirname(ffmpeg_bin):
+        ydl_opts["ffmpeg_location"] = os.path.dirname(ffmpeg_bin)
+    if not cookies_file or not os.path.isfile(cookies_file):
+        cand = os.path.join(os.getcwd(), "cookies", "cookies.txt")
+        cookies_file = cand if os.path.isfile(cand) and os.path.getsize(cand) > 0 else None
+    if cookies_file and os.path.getsize(cookies_file) > 0:
+        ydl_opts["cookiefile"] = cookies_file
+        ydl_opts["remote_components"] = ["ejs:github"]
+    else:
+        ydl_opts["extractor_args"] = {"youtube": {"player_client": ["android"]}}
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if blocked_box:
+                v = blocked_box[0]
+                raise ContentBlockedError(v.category, v.term, v.source)
+            if too_long:
+                raise VideoTooLongError(f"Audio duration ({too_long[0]}s) exceeds {max_duration_sec}s")
+            if not info:
+                raise DownloadFailedError("Download failed")
+            if "entries" in info:
+                entries = [e for e in info["entries"] if e]
+                if entries:
+                    info = entries[0]
+
+            mp3 = [os.path.join(output_dir, f) for f in os.listdir(output_dir) if f.lower().endswith(".mp3")]
+            if not mp3:
+                raise DownloadFailedError("MP3 file could not be located on disk")
+            path = max(mp3, key=os.path.getsize)
+            if os.path.getsize(path) > max_file_bytes:
+                raise VideoTooLargeError("Audio file exceeds size limit")
+
+            d = info.get("duration")
+            performer = info.get("artist") or info.get("creator") or info.get("uploader") or info.get("channel")
+            return AudioResult(
+                file_path=path,
+                duration=int(round(float(d))) if d is not None else None,
+                title=info.get("track") or info.get("title"),
+                performer=str(performer) if performer else None,
+                platform=info.get("extractor_key"),
+            )
+    except yt_dlp.utils.DownloadError as e:
+        if blocked_box:
+            v = blocked_box[0]
+            raise ContentBlockedError(v.category, v.term, v.source) from e
+        raise _classify_yt_dlp_error(str(e)) from e
+    except DownloaderError:
+        raise
+    except Exception as e:
+        logger.exception("Unexpected audio download error: %s", e)
+        raise DownloadFailedError(str(e)) from e
+
+
+async def download_audio(
+    url: str,
+    output_dir: str,
+    max_file_mb: int = 50,
+    max_duration_sec: int = 1200,
+    timeout_sec: int = 120,
+    cookies_file: Optional[str] = None,
+    content_check: Optional[Callable[[Dict[str, Any]], Any]] = None,
+) -> AudioResult:
+    """Asynchronously download the audio track as MP3 with a timeout."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(
+                _sync_download_audio,
+                url=url,
+                output_dir=output_dir,
+                max_file_mb=max_file_mb,
+                max_duration_sec=max_duration_sec,
+                timeout_sec=timeout_sec,
+                cookies_file=cookies_file,
+                content_check=content_check,
+            ),
+            timeout=float(timeout_sec),
+        )
+    except asyncio.TimeoutError:
+        raise DownloadTimeoutError("Download timed out")
+
+
 async def download_video(
     url: str,
     output_dir: str,

@@ -31,6 +31,12 @@ ERR_NOT_ALLOWED = (
 )
 ERR_PRIVATE_OR_LOGIN = "Bu video yopiq yoki login talab qiladi."
 ERR_CONTENT_BLOCKED = "🚫 Bu videoni yuklay olmayman. U bot qoidalariga zid."
+AUDIO_BTN = "🎵 Musiqasini yuklash (MP3)"
+STATUS_AUDIO = "🎵 Audio tayyorlanmoqda..."
+ERR_AUDIO_BLOCKED = "🚫 Bu audioni yuklay olmayman. U bot qoidalariga zid."
+ERR_AUDIO_TOO_LONG = "Audio juda uzun, yubora olmayman."
+ERR_AUDIO_TOO_LARGE = "Audio 50 MB dan katta, yubora olmayman."
+ERR_AUDIO_EXPIRED = "Bu tugmaning muddati o'tgan. Linkni qayta yuboring 🙂"
 ERR_TOO_LARGE = "Video 50 MB dan katta, yubora olmayman."
 ERR_TOO_LONG = "Video juda uzun."
 ERR_TIMEOUT = "Yuklash juda uzoq davom etdi, keyinroq urinib ko'ring."

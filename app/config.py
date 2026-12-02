@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     admin_ids_raw: str = Field(default="", validation_alias="admin_ids")
     max_file_mb: int = 50
     max_duration_sec: int = 600
+    audio_enabled: bool = True
+    max_audio_duration_sec: int = 1200
     max_concurrent_downloads: int = 3
     download_timeout_sec: int = 120
     allowed_domains_raw: str = Field(default="", validation_alias="allowed_domains")

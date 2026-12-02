@@ -6,6 +6,10 @@ Blocks, before a video is downloaded:
   * other_religion  - content of religions other than Islam
   * customs         - content against local customs (starter list: LGBT propaganda,
                       gambling, fortune-telling) - edit to taste
+  * blocked_artist  - artists whose songs are never served (MiyaGi and his duets)
+
+Applies to video AND audio (MP3) downloads alike: the same check runs on yt-dlp metadata,
+including the music fields (artist, track, album), before any bytes are downloaded.
 
 Matching is done on the video's title, tags, categories, channel and description
 (and on the user's message text / URL words).  Terms live in DEFAULT_TERMS below and
@@ -31,11 +35,17 @@ ADULT = "adult"
 AGE_RESTRICTED = "age_restricted"
 OTHER_RELIGION = "other_religion"
 CUSTOMS = "customs"
-ALL_CATEGORIES: Tuple[str, ...] = (ADULT, AGE_RESTRICTED, OTHER_RELIGION, CUSTOMS)
+BLOCKED_ARTIST = "blocked_artist"
+ALL_CATEGORIES: Tuple[str, ...] = (ADULT, AGE_RESTRICTED, OTHER_RELIGION, CUSTOMS, BLOCKED_ARTIST)
 
 # Weak fields (long free text) must match this many DISTINCT terms before they block.
-WEAK_MIN_HITS: Dict[str, int] = {ADULT: 1, OTHER_RELIGION: 2, CUSTOMS: 2}
-STRONG_FIELDS = ("title", "fulltitle", "tags", "categories", "uploader", "channel", "playlist_title")
+WEAK_MIN_HITS: Dict[str, int] = {ADULT: 1, OTHER_RELIGION: 2, CUSTOMS: 2, BLOCKED_ARTIST: 1}
+# Music fields (artist/track/album...) are filled by yt-dlp for songs: a hymn or a MiyaGi track is caught
+# even when the video title is innocent.
+STRONG_FIELDS = (
+    "title", "fulltitle", "alt_title", "tags", "categories", "uploader", "channel", "playlist_title",
+    "artist", "artists", "creator", "creators", "track", "album", "album_artist", "album_artists",
+)
 DESCRIPTION_CHARS = 1000
 
 DEFAULT_TERMS: Dict[str, List[str]] = {
@@ -61,22 +71,40 @@ DEFAULT_TERMS: Dict[str, List[str]] = {
         "jesus", "pastor", "pastors", "baptism", "missionary", "missionaries", "jehovah", "buddha",
         "buddhism", "buddhist", "buddhists", "hindu", "hinduism", "synagogue", "rabbi", "crucifix",
         "rosary", "satanic*", "satanism",
+        # Christian and Jewish hymns / worship songs
+        "hymn", "hymns", "hymnal", "psalm*", "worship song*", "worship music", "praise and worship",
+        "christian song*", "christian music", "gospel song*", "christmas carol*", "carol singing",
+        "hallelujah chorus", "ave maria", "amazing grace", "holy spirit", "lord's prayer", "our father who art",
+        "jewish", "judaism", "jewish song*", "jewish prayer*", "hebrew song*", "hebrew prayer*", "torah",
+        "shabbat", "shabbos", "kaddish", "hanukkah", "chanukah", "hava nagila", "klezmer", "yom kippur",
+        "kabbalah", "menorah", "zionist",
         # Russian
         "церков*", "христианств*", "христиан*", "библи*", "евангели*", "иисус*", "пастор*", "баптист*",
         "иегов*", "будда*", "буддизм*", "буддист*", "индуизм*", "индуист*", "синагог*", "раввин*",
         "православ*", "католи*", "миссионер*", "сатанизм*", "сатанист*", "крещени*",
+        "псалом*", "псалм*", "псалтир*", "гимн церкв*", "христианск* песн*", "церковн* песн*", "церковн* хор*",
+        "хвалебн* песн*", "прославлени*", "аллилуйя", "рождественск* гимн*", "колядк*", "отче наш",
+        "еврейск* песн*", "еврейск* молитв*", "иудаизм*", "иудейск*", "тора", "шаббат*", "хава нагила", "ханук*",
+        "каддиш", "сионист*",
         # Uzbek (Latin)
         "cherkov*", "xristian*", "nasroniy*", "injil*", "bibliya*", "iso masih*", "pastor*", "missioner*",
         "buddizm*", "buddist*", "hinduizm*", "induizm*", "sinagoga*", "pravoslav*", "katolik*", "satanizm*",
         "sotonizm*", "iegova*", "baptist*",
+        "xristian qo'shiq*", "nasroniy qo'shiq*", "cherkov qo'shiq*", "zabur*", "yahudiy*", "yahudiylar*",
+        "iudaizm*", "tavrot*", "sionist*",
         # Uzbek (Cyrillic)
-        "черков*", "насроний*", "инжил*", "будда*",
+        "черков*", "насроний*", "инжил*", "будда*", "яҳудий*", "забур*", "таврот*",
     ],
     CUSTOMS: [
         "lgbt*", "лгбт*", "gey parad*", "gay parade*", "gay pride", "гей парад*", "гей-парад*",
         "kazino*", "casino*", "казино*", "bukmeker*", "букмекер*", "stavka*", "ставк*", "1xbet",
         "mostbet", "melbet", "linebet", "betting",
         "folbin*", "falchi*", "фолбин*", "tarot*", "гадани*",
+    ],
+    BLOCKED_ARTIST: [
+        # MiyaGi (Азамат Кудзаев) and his duet alias Эндшпиль / Andy Panda — none of their songs is served
+        "miyagi*", "miyagui", "мияги*", "мияґи", "miyagi & andy panda", "andy panda", "энди панда",
+        "эндшпиль", "endshpil*", "endspiel", "hajime records", "хаджиме",
     ],
 }
 
@@ -98,9 +126,9 @@ def _compile(terms: Iterable[str]) -> Optional[re.Pattern[str]]:
             continue
         variants = {t, t.replace("'", "")}  # "yalang'och" also matches "yalangoch"
         for v in variants:
-            prefix = v.endswith("*")
-            body = re.escape(v[:-1] if prefix else v).replace(r"\ ", r"\s+").replace(r"\-", r"[-\s]?")
-            alts[body + (r"\w*" if prefix else "")] = None
+            # `*` after any word = "any ending" (e.g. "еврейск* песн*" matches "еврейская песня")
+            body = re.escape(v).replace(r"\ ", r"\s+").replace(r"\-", r"[-\s]?").replace(r"\*", r"\w*")
+            alts[body] = None
     if not alts:
         return None
     return re.compile(r"(?<!\w)(?:" + "|".join(sorted(alts, key=len, reverse=True)) + r")(?!\w)")

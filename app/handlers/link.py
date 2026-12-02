@@ -3,14 +3,15 @@
 import asyncio
 import logging
 import tempfile
-from typing import Any
+from typing import Any, Optional
 from aiogram import F, Router
 from aiogram.exceptions import TelegramRetryAfter
-from aiogram.types import FSInputFile, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app import texts
 from app.config import settings
 from app.db import record_download, upsert_user
+from app.services.audio_links import recall, remember
 from app.services.cache import get_cache_by_url, save_video_cache
 from app.services.content_filter import get_filter
 from app.services.downloader import (
@@ -20,6 +21,7 @@ from app.services.downloader import (
     PrivateOrLoginRequiredError,
     VideoTooLargeError,
     VideoTooLongError,
+    download_audio,
     download_video,
 )
 from app.services.limiter import UserBusyError, limiter
@@ -50,6 +52,15 @@ async def _send_video_with_retry(message: Message, **kwargs: Any) -> Message:
                 await asyncio.sleep(e.retry_after + 1)
             else:
                 raise
+
+
+def _with_audio_button(markup: Optional[InlineKeyboardMarkup], url_key: str) -> Optional[InlineKeyboardMarkup]:
+    """Add the "🎵 MP3" button under the video (when audio downloads are enabled)."""
+    if not settings.audio_enabled:
+        return markup
+    rows = list(markup.inline_keyboard) if markup else []
+    rows.insert(0, [InlineKeyboardButton(text=texts.AUDIO_BTN, callback_data=f"aud:{remember(url_key)}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(F.text)
@@ -127,7 +138,7 @@ async def handle_link_message(message: Message) -> None:
                 message=message,
                 video=cached.video_file_id,
                 caption=caption,
-                reply_markup=share_markup,
+                reply_markup=_with_audio_button(share_markup, url_key),
                 supports_streaming=True,
             )
             await record_download(settings.db_path, user_id, url_key, "cache_hit")
@@ -165,7 +176,7 @@ async def handle_link_message(message: Message) -> None:
                         height=video_res.height,
                         duration=video_res.duration,
                         caption=caption,
-                        reply_markup=share_markup,
+                        reply_markup=_with_audio_button(share_markup, url_key),
                         supports_streaming=True,
                     )
 
@@ -214,3 +225,83 @@ async def handle_link_message(message: Message) -> None:
 
     except UserBusyError:
         await message.reply(texts.ERR_ALREADY_DOWNLOADING)
+
+
+@router.callback_query(F.data.startswith("aud:"))
+async def handle_audio_button(call: CallbackQuery) -> None:
+    """"🎵 MP3" under a video: download only the sound, with the SAME content policy as videos
+    (18+, other religions' hymns, blocked artists such as MiyaGi...) checked before downloading."""
+    if not settings.audio_enabled or not call.from_user or not call.message:
+        await call.answer()
+        return
+    url_key = recall((call.data or "")[4:])
+    if not url_key:
+        await call.answer(texts.ERR_AUDIO_EXPIRED, show_alert=True)
+        return
+    user_id = call.from_user.id
+    message = call.message
+
+    # Same gates as for videos: sponsor subscription, then the link words themselves
+    is_sub, unsub = await check_user_subscriptions(bot=call.bot, user_id=user_id, db_path=settings.db_path)
+    if not is_sub:
+        await call.answer()
+        await message.answer(texts.SUB_REQUIRED, reply_markup=get_subscription_keyboard(unsub), parse_mode="HTML")
+        return
+    content_filter = get_filter()
+    if content_filter and content_filter.check_text(url_key).blocked:
+        await call.answer(texts.ERR_AUDIO_BLOCKED, show_alert=True)
+        await record_download(settings.db_path, user_id, url_key, "blocked", "content:audio_url")
+        return
+
+    try:
+        async with limiter.throttle(user_id):
+            await call.answer()
+            status_msg = await message.answer(texts.STATUS_AUDIO)
+            await call.bot.send_chat_action(chat_id=message.chat.id, action="upload_voice")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                try:
+                    res = await download_audio(
+                        url=url_key,
+                        output_dir=temp_dir,
+                        max_file_mb=settings.max_file_mb,
+                        max_duration_sec=settings.max_audio_duration_sec,
+                        timeout_sec=settings.download_timeout_sec,
+                        cookies_file=settings.cookies_file,
+                        content_check=content_filter.check_info if content_filter else None,
+                    )
+                    caption, share_markup = await video_branding(call.bot, user_id, res.platform)
+                    await message.answer_audio(
+                        audio=FSInputFile(res.file_path),
+                        title=(res.title or "")[:64] or None,
+                        performer=(res.performer or "")[:64] or None,
+                        duration=res.duration,
+                        caption=caption,
+                        reply_markup=share_markup,
+                    )
+                    try:
+                        await status_msg.delete()
+                    except Exception:
+                        pass
+                    await record_download(settings.db_path, user_id, url_key, "ok", "audio")
+                except ContentBlockedError as e:
+                    logger.warning("Audio blocked for user %s (%s): %s", user_id, url_key, e)
+                    await status_msg.edit_text(texts.ERR_AUDIO_BLOCKED)
+                    await record_download(settings.db_path, user_id, url_key, "blocked", f"content:{e.category}")
+                except VideoTooLongError:
+                    await status_msg.edit_text(texts.ERR_AUDIO_TOO_LONG)
+                    await record_download(settings.db_path, user_id, url_key, "failed", "audio_too_long")
+                except VideoTooLargeError:
+                    await status_msg.edit_text(texts.ERR_AUDIO_TOO_LARGE)
+                    await record_download(settings.db_path, user_id, url_key, "failed", "audio_too_large")
+                except PrivateOrLoginRequiredError:
+                    await status_msg.edit_text(texts.ERR_PRIVATE_OR_LOGIN)
+                    await record_download(settings.db_path, user_id, url_key, "failed", "private")
+                except DownloadTimeoutError:
+                    await status_msg.edit_text(texts.ERR_TIMEOUT)
+                    await record_download(settings.db_path, user_id, url_key, "failed", "timeout")
+                except Exception as e:
+                    logger.error("Audio download error for user %s (%s): %s", user_id, url_key, e)
+                    await status_msg.edit_text(texts.ERR_GENERAL)
+                    await record_download(settings.db_path, user_id, url_key, "failed", f"audio: {e}")
+    except UserBusyError:
+        await call.answer(texts.ERR_ALREADY_DOWNLOADING, show_alert=True)
