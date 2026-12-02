@@ -188,3 +188,9 @@ def test_decorative_letters_and_song_titles_do_not_slip_through():
         assert f.check_info({"title": title}).category == BLOCKED_ARTIST, title
     assert f.check_text("kosandra").blocked
     assert not f.check_info({"title": "Captain Marvel trailer"}).blocked
+
+
+def test_english_adult_slurs_blocked():
+    f = _CF()
+    assert f.check_info({"title": "government hooker (remix) slowed"}).category == "adult"
+    assert f.check_text("whore song").blocked

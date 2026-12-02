@@ -56,6 +56,7 @@ DEFAULT_TERMS: Dict[str, List[str]] = {
         "strip tease", "stripper*", "sex tape", "sex video*", "sex scene*", "sexy*", "milf", "blowjob",
         "orgasm*", "fetish*", "onlyfans", "only fans", "pornhub", "xvideos", "xnxx", "xhamster", "redtube",
         "brazzers", "playboy", "18+", "adults only", "adult only",
+        "hooker*", "whore*", "slut*", "prostitut*", "escort girl*", "camgirl*", "cam girl*", "sexting",
         # Russian
         "порно*", "порнух*", "секс видео", "секс-видео", "эротик*", "эротическ*", "голая", "голые", "голый",
         "обнажен*", "обнажён*", "стриптиз*", "интим видео", "онлифанс", "хентай", "минет", "оргазм*",
